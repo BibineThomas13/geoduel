@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeoDuel — 1v1 GeoGuessr</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- LOBBY SCREEN -->
+  <div id="lobby-screen" class="screen active">
+    <div class="lobby-card">
+      <div class="brand">
+        <span class="badge">LIVE 1v1</span>
+        <h1>Geo<span>Duel</span></h1>
+        <p class="subtitle">Pinpoint global locations faster and closer than your opponent.</p>
+      </div>
+
+      <div class="input-group">
+        <label for="player-name">Your Display Name</label>
+        <input id="player-name" type="text" maxlength="18" placeholder="Enter your name..." />
+      </div>
+
+      <div class="settings-row">
+        <div class="input-group">
+          <label for="game-mode">Game Mode</label>
+          <select id="game-mode">
+            <option value="duels">Duels (6000 HP + Multipliers)</option>
+            <option value="classic">Classic (5 Rounds Total Score)</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="round-time">Round Timer</label>
+          <select id="round-time">
+            <option value="45">45s</option>
+            <option value="60" selected>60s</option>
+            <option value="90">90s</option>
+            <option value="120">120s</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="actions-grid">
+        <button id="btn-quick-match" class="btn btn-primary">⚡ Quick Match 1v1</button>
+        <button id="btn-create-room" class="btn btn-secondary">🏠 Create Private Room</button>
+      </div>
+
+      <div class="divider"><span>OR JOIN A FRIEND</span></div>
+
+      <div class="join-row">
+        <input id="room-code-input" type="text" maxlength="6" placeholder="ROOM CODE" />
+        <button id="btn-join-room" class="btn btn-accent">Join</button>
+      </div>
+
+      <div id="lobby-error" class="error-banner hidden"></div>
+    </div>
+  </div>
+
+  <!-- WAITING / MATCHMAKING MODAL -->
+  <div id="waiting-screen" class="screen">
+    <div class="lobby-card centered">
+      <div class="spinner"></div>
+      <h2 id="waiting-title">Waiting for Opponent...</h2>
+      <p id="waiting-desc" class="subtitle"></p>
+
+      <div id="room-share-box" class="share-box hidden">
+        <div class="code-display" id="display-room-code">------</div>
+        <button id="btn-copy-link" class="btn btn-secondary small">📋 Copy Invite Link</button>
+      </div>
+
+      <button id="btn-cancel-wait" class="btn btn-ghost">Cancel</button>
+    </div>
+  </div>
+
+  <!-- GAME SCREEN -->
+  <div id="game-screen" class="screen">
+    <!-- Top HUD -->
+    <header class="hud">
+      <div class="player-hud left" id="p1-hud">
+        <div class="player-meta">
+          <span class="player-name" id="p1-name">Player 1</span>
+          <span class="player-stat" id="p1-stat">6000 HP</span>
+        </div>
+        <div class="hp-track"><div class="hp-fill blue" id="p1-bar" style="width: 100%"></div></div>
+      </div>
+
+      <div class="center-hud">
+        <div class="round-pill">
+          <span id="round-label">ROUND 1</span>
+          <span id="multiplier-badge" class="mult-badge">1x</span>
+        </div>
+        <div id="timer-display" class="timer">01:00</div>
+      </div>
+
+      <div class="player-hud right" id="p2-hud">
+        <div class="player-meta">
+          <span class="player-stat" id="p2-stat">6000 HP</span>
+          <span class="player-name" id="p2-name">Player 2</span>
+        </div>
+        <div class="hp-track"><div class="hp-fill red" id="p2-bar" style="width: 100%"></div></div>
+      </div>
+    </header>
+
+    <!-- Status Toast -->
+    <div id="status-toast" class="status-toast hidden"></div>
+
+    <!-- Viewport (Satellite or Google Street View) -->
+    <div id="view-container">
+      <div id="satellite-view"></div>
+      <div id="streetview-canvas" class="hidden"></div>
+      <div id="center-controls">
+        <button id="btn-recenter" title="Return to drop point (R)">🎯 Return to Start</button>
+        <button id="btn-leave-game" title="Leave Match">✕ Leave</button>
+      </div>
+    </div>
+
+    <!-- Expandable Guessing Mini-map -->
+    <div id="guess-panel" class="guess-panel">
+      <div class="guess-panel-header">
+        <span>Place your pin</span>
+        <button id="btn-pin-panel" title="Toggle locked size">⤢</button>
+      </div>
+      <div id="guess-map"></div>
+      <button id="btn-submit-guess" class="btn btn-primary guess-btn" disabled>
+        Click map to drop pin
+      </button>
+    </div>
+  </div>
+
+  <!-- ROUND RESULT / GAME OVER OVERLAY -->
+  <div id="result-overlay" class="overlay hidden">
+    <div class="result-modal">
+      <div class="result-header">
+        <h2 id="result-title">Round 1 Results</h2>
+        <p id="actual-location-label" class="actual-loc"></p>
+      </div>
+
+      <div id="result-map"></div>
+
+      <div class="result-cards">
+        <div class="result-card blue-border" id="res-p1">
+          <div class="rc-name" id="res-p1-name">Player 1</div>
+          <div class="rc-dist" id="res-p1-dist">0 km</div>
+          <div class="rc-score" id="res-p1-score">0 pts</div>
+        </div>
+        <div class="damage-center" id="damage-summary">VS</div>
+        <div class="result-card red-border" id="res-p2">
+          <div class="rc-name" id="res-p2-name">Player 2</div>
+          <div class="rc-dist" id="res-p2-dist">0 km</div>
+          <div class="rc-score" id="res-p2-score">0 pts</div>
+        </div>
+      </div>
+
+      <div class="result-footer">
+        <button id="btn-next-round" class="btn btn-primary">Next Round →</button>
+        <button id="btn-rematch" class="btn btn-primary hidden">🔄 Rematch</button>
+        <button id="btn-back-lobby" class="btn btn-ghost hidden">Back to Lobby</button>
+        <span id="ready-status" class="ready-status"></span>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>
