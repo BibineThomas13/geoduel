@@ -9,7 +9,6 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 const PORT = process.env.PORT || 3000;
-// Pass via terminal/hosting env var (or paste inside quotes ONLY for local testing, never push secrets!)
 const MAPILLARY_TOKEN = process.env.MAPILLARY_TOKEN || '';
 
 app.use(express.static(path.join(__dirname, 'public')));
@@ -76,7 +75,6 @@ function getDuelsMultiplier(round) {
   return 3 + (round - 7) * 0.5;
 }
 
-// Finds a 360° Mapillary panorama near (lat, lng) within a small bbox (< 0.01 sq deg)
 async function findMapillaryPano(lat, lng) {
   if (!MAPILLARY_TOKEN) return null;
 
@@ -118,22 +116,31 @@ function sanitizePlayers(room) {
 }
 
 function createRoomObject(code, mode, roundTime) {
+  const safeMode = mode === 'solo' ? 'solo' : mode === 'classic' ? 'classic' : 'duels';
+  const parsedTime = Number(roundTime);
+  // Allow unlimited timer (0) in Solo mode only; clamp 1v1 timers between 20s and 180s
+  const safeRoundTime =
+    safeMode === 'solo' && parsedTime === 0
+      ? 0
+      : Math.min(Math.max(parsedTime || 60, 20), 180);
+
   return {
     code,
-    mode: mode === 'classic' ? 'classic' : 'duels',
-    roundTime: Math.min(Math.max(Number(roundTime) || 60, 20), 180),
-    maxRounds: mode === 'classic' ? 5 : 99,
+    mode: safeMode,
+    roundTime: safeRoundTime,
+    maxRounds: safeMode === 'duels' ? 99 : 5,
     state: 'waiting',
     round: 0,
     deck: shuffleArray(locations),
     currentLocation: null,
+    history: [],
     players: [],
     guesses: {},
     pendingPins: {},
     readyForNext: new Set(),
     rematchVotes: new Set(),
     timer: null,
-    roundEndTime: 0
+    roundEndTime: null
   };
 }
 
@@ -168,8 +175,15 @@ async function startRound(room) {
 
   room.currentLocation = baseLoc;
 
-  const durationMs = room.roundTime * 1000;
-  room.roundEndTime = Date.now() + durationMs;
+  if (room.roundTime > 0) {
+    const durationMs = room.roundTime * 1000;
+    room.roundEndTime = Date.now() + durationMs;
+    room.timer = setTimeout(() => {
+      finishRound(room);
+    }, durationMs);
+  } else {
+    room.roundEndTime = null; // Unlimited time (Solo)
+  }
 
   io.to(room.code).emit('roundStart', {
     round: room.round,
@@ -182,10 +196,6 @@ async function startRound(room) {
     roundEndTime: room.roundEndTime,
     players: sanitizePlayers(room)
   });
-
-  room.timer = setTimeout(() => {
-    finishRound(room);
-  }, durationMs);
 }
 
 function finishRound(room) {
@@ -222,6 +232,12 @@ function finishRound(room) {
     };
   }
 
+  room.history.push({
+    round: room.round,
+    actual,
+    results
+  });
+
   const [p1, p2] = room.players;
   let damage = { targetId: null, amount: 0 };
 
@@ -242,7 +258,12 @@ function finishRound(room) {
   let isGameOver = false;
   let winnerId = null;
 
-  if (p1 && p2) {
+  if (room.mode === 'solo' && p1) {
+    if (room.round >= room.maxRounds) {
+      isGameOver = true;
+      winnerId = p1.id;
+    }
+  } else if (p1 && p2) {
     if (room.mode === 'duels') {
       if (p1.hp <= 0 || p2.hp <= 0) {
         isGameOver = true;
@@ -270,7 +291,8 @@ function finishRound(room) {
     multiplier,
     players: sanitizePlayers(room),
     isGameOver,
-    winnerId
+    winnerId,
+    history: isGameOver ? room.history : null
   });
 }
 
@@ -279,6 +301,7 @@ function resetRoomForRematch(room) {
   room.round = 0;
   room.state = 'playing';
   room.deck = shuffleArray(locations);
+  room.history = [];
   room.rematchVotes.clear();
   for (const p of room.players) {
     p.hp = 6000;
@@ -325,13 +348,41 @@ function leaveCurrentRoom(socket) {
 // --- Socket.IO Events ---
 
 io.on('connection', (socket) => {
+  socket.on('startSolo', ({ playerName, roundTime }) => {
+    removeFromQueues(socket.id);
+    leaveCurrentRoom(socket);
+
+    const name = (playerName || 'Explorer').trim().slice(0, 18) || 'Explorer';
+    const code = generateRoomCode();
+    const room = createRoomObject(code, 'solo', roundTime);
+
+    room.players.push({
+      id: socket.id,
+      name,
+      hp: 6000,
+      totalScore: 0
+    });
+
+    rooms.set(code, room);
+    socket.join(code);
+    socket.data.roomCode = code;
+
+    socket.emit('gameStart', {
+      roomCode: code,
+      mode: 'solo',
+      players: sanitizePlayers(room)
+    });
+
+    startRound(room);
+  });
+
   socket.on('createRoom', ({ playerName, mode, roundTime }) => {
     removeFromQueues(socket.id);
     leaveCurrentRoom(socket);
 
     const name = (playerName || 'Player 1').trim().slice(0, 18) || 'Player 1';
     const code = generateRoomCode();
-    const room = createRoomObject(code, mode, roundTime);
+    const room = createRoomObject(code, mode === 'classic' ? 'classic' : 'duels', roundTime);
 
     room.players.push({
       id: socket.id,
@@ -361,7 +412,7 @@ io.on('connection', (socket) => {
     if (!room) {
       return socket.emit('errorMsg', { message: `Room "${code}" not found.` });
     }
-    if (room.players.length >= 2) {
+    if (room.mode === 'solo' || room.players.length >= 2) {
       return socket.emit('errorMsg', { message: 'This room is already full.' });
     }
 
@@ -452,7 +503,7 @@ io.on('connection', (socket) => {
 
     if (allGuessed) {
       finishRound(room);
-    } else {
+    } else if (room.roundEndTime) {
       const remainingMs = room.roundEndTime - Date.now();
       const rushMs = 15000;
       let countdownShortened = false;
@@ -491,7 +542,10 @@ io.on('connection', (socket) => {
 
   socket.on('rematchRequest', () => {
     const room = rooms.get(socket.data.roomCode);
-    if (!room || room.state !== 'game_over' || room.players.length < 2) return;
+    if (!room || room.state !== 'game_over') return;
+
+    const neededPlayers = room.mode === 'solo' ? 1 : 2;
+    if (room.players.length < neededPlayers) return;
 
     room.rematchVotes.add(socket.id);
     io.to(room.code).emit('rematchOffer', {
@@ -499,7 +553,7 @@ io.on('connection', (socket) => {
       votes: room.rematchVotes.size
     });
 
-    if (room.rematchVotes.size >= 2) {
+    if (room.rematchVotes.size >= neededPlayers) {
       resetRoomForRematch(room);
     }
   });
@@ -516,7 +570,7 @@ io.on('connection', (socket) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`GeoDuel 1v1 running at http://localhost:${PORT}`);
+  console.log(`GeoDuel running at http://localhost:${PORT}`);
   if (MAPILLARY_TOKEN) {
     console.log('Mapillary token detected -> 360° Street View mode enabled!');
   } else {

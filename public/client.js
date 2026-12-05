@@ -2,13 +2,13 @@ const socket = io();
 
 // --- State ---
 let myId = null;
-let currentMode = 'duels';
+let currentMode = 'duels'; // 'solo' | 'duels' | 'classic'
 let currentRoomCode = null;
 let playersList = [];
 let currentTarget = null;
 let selectedPin = null;
 let hasLockedGuess = false;
-let roundEndTime = 0;
+let roundEndTime = null;
 let timerInterval = null;
 
 // Map instances
@@ -34,18 +34,31 @@ const gameModeSelect = document.getElementById('game-mode');
 const roundTimeSelect = document.getElementById('round-time');
 const roomCodeInput = document.getElementById('room-code-input');
 const lobbyError = document.getElementById('lobby-error');
+const lobbyPb = document.getElementById('lobby-pb');
 
 const waitingTitle = document.getElementById('waiting-title');
 const waitingDesc = document.getElementById('waiting-desc');
 const roomShareBox = document.getElementById('room-share-box');
 const displayRoomCode = document.getElementById('display-room-code');
 
+const gameHud = document.getElementById('game-hud');
+const p2Hud = document.getElementById('p2-hud');
 const guessPanel = document.getElementById('guess-panel');
 const btnSubmitGuess = document.getElementById('btn-submit-guess');
 const statusToast = document.getElementById('status-toast');
 const timerDisplay = document.getElementById('timer-display');
 
 // --- Initialization ---
+
+function updateLobbyPersonalBest() {
+  const best = Number(localStorage.getItem('geoduel_solo_pb') || 0);
+  if (best > 0) {
+    lobbyPb.textContent = `🏆 Solo Personal Best: ${best.toLocaleString()} / 25,000`;
+    lobbyPb.classList.remove('hidden');
+  } else {
+    lobbyPb.classList.add('hidden');
+  }
+}
 
 async function initConfig() {
   const params = new URLSearchParams(window.location.search);
@@ -54,6 +67,8 @@ async function initConfig() {
 
   const savedName = localStorage.getItem('geoduel_name');
   if (savedName) playerNameInput.value = savedName;
+
+  updateLobbyPersonalBest();
 
   try {
     const res = await fetch('/api/config');
@@ -67,6 +82,7 @@ async function initConfig() {
 function showScreen(screen) {
   [lobbyScreen, waitingScreen, gameScreen].forEach((s) => s.classList.remove('active'));
   screen.classList.add('active');
+  if (screen === lobbyScreen) updateLobbyPersonalBest();
 }
 
 function showLobbyError(msg) {
@@ -91,6 +107,14 @@ function makePinIcon(className) {
   });
 }
 
+function getSoloRank(score) {
+  if (score >= 22500) return '👑 World Champion';
+  if (score >= 18000) return '🥇 Master Navigator';
+  if (score >= 13000) return '🥈 Globe Trotter';
+  if (score >= 8000) return '🥉 Adventurer';
+  return '🧭 Explorer';
+}
+
 function initGameMaps() {
   if (!satMap) {
     satMap = L.map('satellite-view', {
@@ -100,7 +124,7 @@ function initGameMaps() {
       maxZoom: 19
     });
 
-    // High-res Esri World Imagery (no labels!)
+    // High-res Esri World Imagery (no labels)
     L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       { maxZoom: 19 }
@@ -136,7 +160,6 @@ function initGameMaps() {
       socket.emit('updatePin', { lat, lng });
     });
 
-    // Keep Leaflet tiles crisp when mini-map expands/collapses
     const resizeObserver = new ResizeObserver(() => {
       guessMap.invalidateSize();
     });
@@ -158,8 +181,8 @@ function loadLocationView(location) {
         container: 'mapillary-view',
         component: {
           cover: false,
-          bearing: true,   // Compass overlay
-          direction: true, // Street movement arrows
+          bearing: true,
+          direction: true,
           sequence: true,
           zoom: true,
           attribution: true
@@ -174,7 +197,7 @@ function loadLocationView(location) {
     return;
   }
 
-  // Fallback to Satellite Explore mode if no Mapillary coverage at this spot
+  // Fallback to Satellite Explore mode
   mlyDiv.classList.add('hidden');
   satDiv.classList.remove('hidden');
 
@@ -206,7 +229,20 @@ function loadLocationView(location) {
 function updateHud(players) {
   playersList = players;
   const [p1, p2] = players;
-  if (!p1 || !p2) return;
+  if (!p1) return;
+
+  const isSolo = currentMode === 'solo';
+  gameHud.classList.toggle('solo-mode', isSolo);
+  p2Hud.classList.toggle('hidden', isSolo);
+
+  if (isSolo) {
+    document.getElementById('p1-name').textContent = p1.name;
+    document.getElementById('p1-stat').textContent = `${p1.totalScore.toLocaleString()} / 25,000 pts`;
+    document.getElementById('p1-bar').style.width = `${Math.min(100, (p1.totalScore / 25000) * 100)}%`;
+    return;
+  }
+
+  if (!p2) return;
 
   document.getElementById('p1-name').textContent = p1.name + (p1.id === myId ? ' (You)' : '');
   document.getElementById('p2-name').textContent = p2.name + (p2.id === myId ? ' (You)' : '');
@@ -228,6 +264,12 @@ function startCountdown(endTimeMs) {
   roundEndTime = endTimeMs;
   clearInterval(timerInterval);
 
+  if (!endTimeMs) {
+    timerDisplay.textContent = '∞';
+    timerDisplay.classList.remove('urgent');
+    return;
+  }
+
   const tick = () => {
     const remainingSec = Math.max(0, Math.ceil((roundEndTime - Date.now()) / 1000));
     const mins = String(Math.floor(remainingSec / 60)).padStart(2, '0');
@@ -244,7 +286,8 @@ function lockInGuess() {
   if (hasLockedGuess || !selectedPin) return;
   hasLockedGuess = true;
   btnSubmitGuess.disabled = true;
-  btnSubmitGuess.textContent = '✓ Guess Locked! Waiting...';
+  btnSubmitGuess.textContent =
+    currentMode === 'solo' ? '✓ Scoring...' : '✓ Guess Locked! Waiting...';
   socket.emit('submitGuess', selectedPin);
 }
 
@@ -261,6 +304,13 @@ function getName() {
   localStorage.setItem('geoduel_name', name);
   return name;
 }
+
+document.getElementById('btn-play-solo').addEventListener('click', () => {
+  socket.emit('startSolo', {
+    playerName: getName(),
+    roundTime: Number(roundTimeSelect.value)
+  });
+});
 
 document.getElementById('btn-create-room').addEventListener('click', () => {
   socket.emit('createRoom', {
@@ -322,14 +372,14 @@ btnSubmitGuess.addEventListener('click', lockInGuess);
 document.getElementById('btn-next-round').addEventListener('click', () => {
   const btn = document.getElementById('btn-next-round');
   btn.disabled = true;
-  btn.textContent = 'Waiting for opponent...';
+  btn.textContent = currentMode === 'solo' ? 'Loading next location...' : 'Waiting for opponent...';
   socket.emit('nextRoundReady');
 });
 
 document.getElementById('btn-rematch').addEventListener('click', () => {
   const btn = document.getElementById('btn-rematch');
   btn.disabled = true;
-  btn.textContent = 'Rematch Requested...';
+  btn.textContent = currentMode === 'solo' ? 'Starting new game...' : 'Rematch Requested...';
   socket.emit('rematchRequest');
 });
 
@@ -339,10 +389,23 @@ document.getElementById('btn-back-lobby').addEventListener('click', () => {
   showScreen(lobbyScreen);
 });
 
-// Keyboard shortcuts: Space to lock guess, R to recenter
+// Keyboard shortcuts: Space to lock guess / advance solo round, R to recenter
 window.addEventListener('keydown', (e) => {
-  if (!gameScreen.classList.contains('active')) return;
-  if (!resultOverlay.classList.contains('hidden')) return;
+  if (e.repeat || !gameScreen.classList.contains('active')) return;
+
+  if (!resultOverlay.classList.contains('hidden')) {
+    if (currentMode === 'solo' && (e.code === 'Space' || e.code === 'Enter')) {
+      e.preventDefault();
+      const btnNext = document.getElementById('btn-next-round');
+      const btnRematch = document.getElementById('btn-rematch');
+      if (!btnNext.classList.contains('hidden') && !btnNext.disabled) {
+        btnNext.click();
+      } else if (!btnRematch.classList.contains('hidden') && !btnRematch.disabled) {
+        btnRematch.click();
+      }
+    }
+    return;
+  }
 
   if (e.code === 'Space' && selectedPin && !hasLockedGuess) {
     e.preventDefault();
@@ -406,7 +469,7 @@ socket.on('roundStart', ({ round, maxRounds, mode, multiplier, location, roundEn
   btnSubmitGuess.textContent = 'Click map to drop pin';
 
   document.getElementById('round-label').textContent =
-    mode === 'classic' ? `ROUND ${round}/${maxRounds}` : `ROUND ${round}`;
+    mode === 'duels' ? `ROUND ${round}` : `ROUND ${round}/${maxRounds}`;
 
   const multBadge = document.getElementById('multiplier-badge');
   if (mode === 'duels') {
@@ -432,49 +495,180 @@ socket.on('opponentGuessed', ({ playerId, newEndTime, countdownShortened }) => {
   }
 });
 
-socket.on('roundResult', ({ round, actual, results, damage, multiplier, players, isGameOver, winnerId }) => {
+socket.on('roundResult', ({ round, actual, results, damage, multiplier, players, isGameOver, winnerId, history }) => {
   clearInterval(timerInterval);
   updateHud(players);
   resultOverlay.classList.remove('hidden');
 
+  const isSolo = currentMode === 'solo';
+  const resultCardsEl = document.getElementById('result-cards');
+  const resP2El = document.getElementById('res-p2');
+  const dmgEl = document.getElementById('damage-summary');
+  const soloBreakdownEl = document.getElementById('solo-breakdown');
+
+  resultCardsEl.classList.toggle('solo-mode', isSolo);
+  resP2El.classList.toggle('hidden', isSolo);
+  dmgEl.classList.toggle('hidden', isSolo);
+  soloBreakdownEl.classList.add('hidden');
+  soloBreakdownEl.innerHTML = '';
+
   const [p1, p2] = players;
   const r1 = results[p1.id];
-  const r2 = results[p2.id];
 
-  // Title & Location
-  if (isGameOver) {
-    if (winnerId === 'draw') {
-      document.getElementById('result-title').textContent = '🤝 Match Drawn!';
-    } else if (winnerId === myId) {
-      document.getElementById('result-title').textContent = '🏆 VICTORY! You Won the 1v1!';
-    } else {
-      document.getElementById('result-title').textContent = '💀 DEFEAT! Better Luck Next Time';
-    }
-  } else {
-    document.getElementById('result-title').textContent = `Round ${round} Results`;
+  // Ensure Result Map is initialized with OpenStreetMap
+  if (!resultMap) {
+    resultMap = L.map('result-map');
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(resultMap);
+    resultLayerGroup = L.layerGroup().addTo(resultMap);
   }
+  resultLayerGroup.clearLayers();
 
-  document.getElementById('actual-location-label').textContent = `📍 ${actual.name}, ${actual.country}`;
+  const boundsPoints = [];
 
-  // Cards
-  document.getElementById('res-p1-name').textContent = p1.name;
-  document.getElementById('res-p1-dist').textContent = formatDistance(r1.distanceKm);
-  document.getElementById('res-p1-score').textContent = `${r1.score} pts`;
+  if (isSolo) {
+    if (isGameOver) {
+      const prevBest = Number(localStorage.getItem('geoduel_solo_pb') || 0);
+      const isNewPb = p1.totalScore > prevBest;
+      if (isNewPb) {
+        localStorage.setItem('geoduel_solo_pb', String(p1.totalScore));
+      }
 
-  document.getElementById('res-p2-name').textContent = p2.name;
-  document.getElementById('res-p2-dist').textContent = formatDistance(r2.distanceKm);
-  document.getElementById('res-p2-score').textContent = `${r2.score} pts`;
+      document.getElementById('result-title').textContent = isNewPb
+        ? `🎉 NEW PERSONAL BEST! ${p1.totalScore.toLocaleString()} / 25,000`
+        : `Solo Complete — ${p1.totalScore.toLocaleString()} / 25,000`;
+      document.getElementById('actual-location-label').textContent =
+        `${getSoloRank(p1.totalScore)}  •  Last Spot: ${actual.name}, ${actual.country}`;
 
-  const dmgEl = document.getElementById('damage-summary');
-  if (currentMode === 'duels') {
-    if (damage.amount > 0) {
-      const victim = players.find((p) => p.id === damage.targetId);
-      dmgEl.textContent = `💥 -${damage.amount} HP to ${victim.name} (${multiplier}x)`;
+      document.getElementById('res-p1-name').textContent = `${p1.name} — Final Score`;
+      document.getElementById('res-p1-dist').textContent = `Last round: ${formatDistance(r1.distanceKm)} (+${r1.score} pts)`;
+      document.getElementById('res-p1-score').textContent = `${p1.totalScore.toLocaleString()} / 25,000 pts`;
+
+      // Plot all 5 rounds on the summary map + render breakdown
+      if (history && history.length > 0) {
+        soloBreakdownEl.classList.remove('hidden');
+        history.forEach((item) => {
+          const hr = item.results[p1.id];
+          const row = document.createElement('div');
+          row.className = 'sb-row';
+          row.innerHTML = `
+            <span class="sb-loc">R${item.round}: ${item.actual.name}, ${item.actual.country}</span>
+            <span class="sb-meta">
+              <span>${formatDistance(hr.distanceKm)}</span>
+              <span class="sb-pts">${hr.score.toLocaleString()} pts</span>
+            </span>
+          `;
+          soloBreakdownEl.appendChild(row);
+
+          boundsPoints.push([item.actual.lat, item.actual.lng]);
+          L.marker([item.actual.lat, item.actual.lng], { icon: makePinIcon('pin-green') })
+            .bindTooltip(`R${item.round} Actual: ${item.actual.name}`)
+            .addTo(resultLayerGroup);
+
+          if (hr.guess) {
+            boundsPoints.push([hr.guess.lat, hr.guess.lng]);
+            L.marker([hr.guess.lat, hr.guess.lng], { icon: makePinIcon('pin-blue') })
+              .bindTooltip(`R${item.round} Guess (${hr.score} pts)`)
+              .addTo(resultLayerGroup);
+            L.polyline(
+              [[item.actual.lat, item.actual.lng], [hr.guess.lat, hr.guess.lng]],
+              { color: '#3b82f6', weight: 2.5, dashArray: '6, 6' }
+            ).addTo(resultLayerGroup);
+          }
+        });
+      }
     } else {
-      dmgEl.textContent = '⚖️ Tie Round (0 DMG)';
+      document.getElementById('result-title').textContent = `Round ${round} / 5 Results`;
+      document.getElementById('actual-location-label').textContent = `📍 ${actual.name}, ${actual.country}`;
+
+      document.getElementById('res-p1-name').textContent = `${p1.name} (Total: ${p1.totalScore.toLocaleString()} pts)`;
+      document.getElementById('res-p1-dist').textContent = formatDistance(r1.distanceKm);
+      document.getElementById('res-p1-score').textContent = `+${r1.score.toLocaleString()} pts`;
+
+      boundsPoints.push([actual.lat, actual.lng]);
+      L.marker([actual.lat, actual.lng], { icon: makePinIcon('pin-green') })
+        .bindTooltip(`Actual: ${actual.name}`)
+        .addTo(resultLayerGroup);
+
+      if (r1.guess) {
+        boundsPoints.push([r1.guess.lat, r1.guess.lng]);
+        L.marker([r1.guess.lat, r1.guess.lng], { icon: makePinIcon('pin-blue') })
+          .bindTooltip('Your Guess')
+          .addTo(resultLayerGroup);
+        L.polyline([[actual.lat, actual.lng], [r1.guess.lat, r1.guess.lng]], {
+          color: '#3b82f6',
+          weight: 3,
+          dashArray: '6, 6'
+        }).addTo(resultLayerGroup);
+      }
     }
   } else {
-    dmgEl.textContent = 'VS';
+    // 1v1 Modes (Duels / Classic)
+    const r2 = results[p2.id];
+
+    if (isGameOver) {
+      if (winnerId === 'draw') {
+        document.getElementById('result-title').textContent = '🤝 Match Drawn!';
+      } else if (winnerId === myId) {
+        document.getElementById('result-title').textContent = '🏆 VICTORY! You Won the 1v1!';
+      } else {
+        document.getElementById('result-title').textContent = '💀 DEFEAT! Better Luck Next Time';
+      }
+    } else {
+      document.getElementById('result-title').textContent = `Round ${round} Results`;
+    }
+
+    document.getElementById('actual-location-label').textContent = `📍 ${actual.name}, ${actual.country}`;
+
+    document.getElementById('res-p1-name').textContent = p1.name;
+    document.getElementById('res-p1-dist').textContent = formatDistance(r1.distanceKm);
+    document.getElementById('res-p1-score').textContent = `${r1.score} pts`;
+
+    document.getElementById('res-p2-name').textContent = p2.name;
+    document.getElementById('res-p2-dist').textContent = formatDistance(r2.distanceKm);
+    document.getElementById('res-p2-score').textContent = `${r2.score} pts`;
+
+    if (currentMode === 'duels') {
+      if (damage.amount > 0) {
+        const victim = players.find((p) => p.id === damage.targetId);
+        dmgEl.textContent = `💥 -${damage.amount} HP to ${victim.name} (${multiplier}x)`;
+      } else {
+        dmgEl.textContent = '⚖️ Tie Round (0 DMG)';
+      }
+    } else {
+      dmgEl.textContent = 'VS';
+    }
+
+    boundsPoints.push([actual.lat, actual.lng]);
+    L.marker([actual.lat, actual.lng], { icon: makePinIcon('pin-green') })
+      .bindTooltip(`Actual: ${actual.name}`)
+      .addTo(resultLayerGroup);
+
+    if (r1.guess) {
+      boundsPoints.push([r1.guess.lat, r1.guess.lng]);
+      L.marker([r1.guess.lat, r1.guess.lng], { icon: makePinIcon('pin-blue') })
+        .bindTooltip(p1.name)
+        .addTo(resultLayerGroup);
+      L.polyline([[actual.lat, actual.lng], [r1.guess.lat, r1.guess.lng]], {
+        color: '#3b82f6',
+        weight: 3,
+        dashArray: '6, 6'
+      }).addTo(resultLayerGroup);
+    }
+
+    if (r2.guess) {
+      boundsPoints.push([r2.guess.lat, r2.guess.lng]);
+      L.marker([r2.guess.lat, r2.guess.lng], { icon: makePinIcon('pin-red') })
+        .bindTooltip(p2.name)
+        .addTo(resultLayerGroup);
+      L.polyline([[actual.lat, actual.lng], [r2.guess.lat, r2.guess.lng]], {
+        color: '#ef4444',
+        weight: 3,
+        dashArray: '6, 6'
+      }).addTo(resultLayerGroup);
+    }
   }
 
   // Footer Buttons
@@ -487,63 +681,22 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
     btnNext.classList.add('hidden');
     btnRematch.classList.remove('hidden');
     btnRematch.disabled = false;
-    btnRematch.textContent = '🔄 Rematch';
+    btnRematch.textContent = isSolo ? '🔄 Play Again (Space)' : '🔄 Rematch';
     btnLobby.classList.remove('hidden');
   } else {
     btnNext.classList.remove('hidden');
     btnNext.disabled = false;
-    btnNext.textContent = 'Next Round →';
+    btnNext.textContent = isSolo ? 'Next Round → (Space)' : 'Next Round →';
     btnRematch.classList.add('hidden');
     btnLobby.classList.add('hidden');
-  }
-
-  // Render Result Map
-  if (!resultMap) {
-    resultMap = L.map('result-map');
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(resultMap);
-    resultLayerGroup = L.layerGroup().addTo(resultMap);
-  }
-  resultLayerGroup.clearLayers();
-
-  const boundsPoints = [[actual.lat, actual.lng]];
-
-  L.marker([actual.lat, actual.lng], { icon: makePinIcon('pin-green') })
-    .bindTooltip(`Actual: ${actual.name}`, { permanent: false })
-    .addTo(resultLayerGroup);
-
-  if (r1.guess) {
-    boundsPoints.push([r1.guess.lat, r1.guess.lng]);
-    L.marker([r1.guess.lat, r1.guess.lng], { icon: makePinIcon('pin-blue') })
-      .bindTooltip(p1.name)
-      .addTo(resultLayerGroup);
-    L.polyline([[actual.lat, actual.lng], [r1.guess.lat, r1.guess.lng]], {
-      color: '#3b82f6',
-      weight: 3,
-      dashArray: '6, 6'
-    }).addTo(resultLayerGroup);
-  }
-
-  if (r2.guess) {
-    boundsPoints.push([r2.guess.lat, r2.guess.lng]);
-    L.marker([r2.guess.lat, r2.guess.lng], { icon: makePinIcon('pin-red') })
-      .bindTooltip(p2.name)
-      .addTo(resultLayerGroup);
-    L.polyline([[actual.lat, actual.lng], [r2.guess.lat, r2.guess.lng]], {
-      color: '#ef4444',
-      weight: 3,
-      dashArray: '6, 6'
-    }).addTo(resultLayerGroup);
   }
 
   setTimeout(() => {
     resultMap.invalidateSize();
     if (boundsPoints.length > 1) {
       resultMap.fitBounds(boundsPoints, { padding: [45, 45], maxZoom: 12 });
-    } else {
-      resultMap.setView([actual.lat, actual.lng], 5);
+    } else if (boundsPoints.length === 1) {
+      resultMap.setView(boundsPoints[0], 5);
     }
   }, 120);
 });
