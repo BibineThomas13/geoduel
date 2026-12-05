@@ -112,14 +112,13 @@ function initGameMaps() {
       center: [20, 0],
       zoom: 2,
       minZoom: 1,
-      worldCopyJump: true,
-      attributionControl: false
+      worldCopyJump: true
     });
 
-    L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      { maxZoom: 19 }
-    ).addTo(guessMap);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(guessMap);
 
     guessMap.on('click', (e) => {
       if (hasLockedGuess) return;
@@ -500,11 +499,11 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
 
   // Render Result Map
   if (!resultMap) {
-    resultMap = L.map('result-map', { attributionControl: false });
-    L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      { maxZoom: 19 }
-    ).addTo(resultMap);
+    resultMap = L.map('result-map');
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(resultMap);
     resultLayerGroup = L.layerGroup().addTo(resultMap);
   }
   resultLayerGroup.clearLayers();
