@@ -132,17 +132,46 @@ function initGameMaps() {
   }
 
   if (!guessMap) {
+    const satTiles = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, attribution: 'Tiles &copy; Esri' }
+    );
+
+    const satLabels = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19 }
+    );
+
+    const hybridSat = L.layerGroup([
+      L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 19, attribution: 'Tiles &copy; Esri' }
+      ),
+      satLabels
+    ]);
+
+    const streetTiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    });
+
     guessMap = L.map('guess-map', {
       center: [20, 0],
       zoom: 2,
       minZoom: 1,
-      worldCopyJump: true
+      worldCopyJump: true,
+      layers: [hybridSat] // Default: Satellite + country/city labels
     });
 
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(guessMap);
+    L.control.layers(
+      {
+        '🛰️ Satellite + Labels': hybridSat,
+        '🛰️ Pure Satellite': satTiles,
+        '🗺️ Street Map': streetTiles
+      },
+      null,
+      { position: 'topright' }
+    ).addTo(guessMap);
 
     guessMap.on('click', (e) => {
       if (hasLockedGuess) return;
@@ -518,10 +547,14 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
   // Ensure Result Map is initialized with OpenStreetMap
   if (!resultMap) {
     resultMap = L.map('result-map');
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors'
-    }).addTo(resultMap);
+    L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, attribution: 'Tiles &copy; Esri' }
+    ).addTo(resultMap);
+    L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19 }
+    ).addTo(resultMap);
     resultLayerGroup = L.layerGroup().addTo(resultMap);
   }
   resultLayerGroup.clearLayers();
