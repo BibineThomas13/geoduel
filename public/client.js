@@ -44,6 +44,7 @@ const displayRoomCode = document.getElementById('display-room-code');
 const gameHud = document.getElementById('game-hud');
 const p2Hud = document.getElementById('p2-hud');
 const guessPanel = document.getElementById('guess-panel');
+const btnMobileMap = document.getElementById('btn-mobile-map');
 const btnSubmitGuess = document.getElementById('btn-submit-guess');
 const statusToast = document.getElementById('status-toast');
 const timerDisplay = document.getElementById('timer-display');
@@ -98,6 +99,17 @@ function showToast(msg, duration = 4000) {
   showToast._t = setTimeout(() => statusToast.classList.add('hidden'), duration);
 }
 
+function openMobileMap() {
+  guessPanel.classList.add('open');
+  if (guessMap) {
+    setTimeout(() => guessMap.invalidateSize(), 260);
+  }
+}
+
+function closeMobileMap() {
+  guessPanel.classList.remove('open');
+}
+
 function makePinIcon(className) {
   return L.divIcon({
     className: '',
@@ -118,13 +130,12 @@ function getSoloRank(score) {
 function initGameMaps() {
   if (!satMap) {
     satMap = L.map('satellite-view', {
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: false,
       minZoom: 16,
       maxZoom: 19
     });
 
-    // High-res Esri World Imagery (no labels)
     L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       { maxZoom: 19 }
@@ -134,7 +145,7 @@ function initGameMaps() {
   if (!guessMap) {
     const satTiles = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 19, attribution: 'Tiles &copy; Esri' }
+      { maxZoom: 19, attribution: '&copy; Esri' }
     );
 
     const satLabels = L.tileLayer(
@@ -145,14 +156,14 @@ function initGameMaps() {
     const hybridSat = L.layerGroup([
       L.tileLayer(
         'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 19, attribution: 'Tiles &copy; Esri' }
+        { maxZoom: 19, attribution: '&copy; Esri' }
       ),
       satLabels
     ]);
 
     const streetTiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors'
+      attribution: '&copy; OpenStreetMap'
     });
 
     guessMap = L.map('guess-map', {
@@ -160,7 +171,7 @@ function initGameMaps() {
       zoom: 2,
       minZoom: 1,
       worldCopyJump: true,
-      layers: [hybridSat] // Default: Satellite + country/city labels
+      layers: [hybridSat]
     });
 
     L.control.layers(
@@ -185,7 +196,8 @@ function initGameMaps() {
       }
 
       btnSubmitGuess.disabled = false;
-      btnSubmitGuess.textContent = 'Lock In Guess (Space)';
+      btnSubmitGuess.textContent = 'Lock In Guess';
+      btnMobileMap.textContent = '📍 Pin Set — Open Map';
       socket.emit('updatePin', { lat, lng });
     });
 
@@ -266,7 +278,7 @@ function updateHud(players) {
 
   if (isSolo) {
     document.getElementById('p1-name').textContent = p1.name;
-    document.getElementById('p1-stat').textContent = `${p1.totalScore.toLocaleString()} / 25,000 pts`;
+    document.getElementById('p1-stat').textContent = `${p1.totalScore.toLocaleString()} / 25,000`;
     document.getElementById('p1-bar').style.width = `${Math.min(100, (p1.totalScore / 25000) * 100)}%`;
     return;
   }
@@ -317,6 +329,8 @@ function lockInGuess() {
   btnSubmitGuess.disabled = true;
   btnSubmitGuess.textContent =
     currentMode === 'solo' ? '✓ Scoring...' : '✓ Guess Locked! Waiting...';
+  btnMobileMap.textContent = '✓ Locked In';
+  closeMobileMap();
   socket.emit('submitGuess', selectedPin);
 }
 
@@ -383,6 +397,9 @@ document.getElementById('btn-pin-panel').addEventListener('click', () => {
   guessPanel.classList.toggle('pinned');
 });
 
+btnMobileMap.addEventListener('click', openMobileMap);
+document.getElementById('btn-close-panel').addEventListener('click', closeMobileMap);
+
 document.getElementById('btn-recenter').addEventListener('click', () => {
   if (currentTarget) {
     loadLocationView(currentTarget);
@@ -391,6 +408,7 @@ document.getElementById('btn-recenter').addEventListener('click', () => {
 
 document.getElementById('btn-leave-game').addEventListener('click', () => {
   clearInterval(timerInterval);
+  closeMobileMap();
   socket.emit('leaveRoom');
   resultOverlay.classList.add('hidden');
   showScreen(lobbyScreen);
@@ -401,14 +419,14 @@ btnSubmitGuess.addEventListener('click', lockInGuess);
 document.getElementById('btn-next-round').addEventListener('click', () => {
   const btn = document.getElementById('btn-next-round');
   btn.disabled = true;
-  btn.textContent = currentMode === 'solo' ? 'Loading next location...' : 'Waiting for opponent...';
+  btn.textContent = currentMode === 'solo' ? 'Loading...' : 'Waiting for opponent...';
   socket.emit('nextRoundReady');
 });
 
 document.getElementById('btn-rematch').addEventListener('click', () => {
   const btn = document.getElementById('btn-rematch');
   btn.disabled = true;
-  btn.textContent = currentMode === 'solo' ? 'Starting new game...' : 'Rematch Requested...';
+  btn.textContent = currentMode === 'solo' ? 'Starting...' : 'Rematch Requested...';
   socket.emit('rematchRequest');
 });
 
@@ -418,7 +436,13 @@ document.getElementById('btn-back-lobby').addEventListener('click', () => {
   showScreen(lobbyScreen);
 });
 
-// Keyboard shortcuts: Space to lock guess / advance solo round, R to recenter
+// Keep Mapillary responsive on orientation change / resize
+window.addEventListener('resize', () => {
+  if (mapillaryViewer) mapillaryViewer.resize();
+  if (satMap) satMap.invalidateSize();
+});
+
+// Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.repeat || !gameScreen.classList.contains('active')) return;
 
@@ -475,6 +499,7 @@ socket.on('gameStart', ({ roomCode, mode, players }) => {
   currentRoomCode = roomCode;
   currentMode = mode;
   resultOverlay.classList.add('hidden');
+  closeMobileMap();
   showScreen(gameScreen);
   initGameMaps();
   updateHud(players);
@@ -488,6 +513,7 @@ socket.on('roundStart', ({ round, maxRounds, mode, multiplier, location, roundEn
 
   resultOverlay.classList.add('hidden');
   statusToast.classList.add('hidden');
+  closeMobileMap();
 
   if (guessMarker) {
     guessMap.removeLayer(guessMarker);
@@ -496,6 +522,7 @@ socket.on('roundStart', ({ round, maxRounds, mode, multiplier, location, roundEn
   guessMap.setView([20, 0], 2);
   btnSubmitGuess.disabled = true;
   btnSubmitGuess.textContent = 'Click map to drop pin';
+  btnMobileMap.textContent = '🗺️ Open Map';
 
   document.getElementById('round-label').textContent =
     mode === 'duels' ? `ROUND ${round}` : `ROUND ${round}/${maxRounds}`;
@@ -517,15 +544,16 @@ socket.on('opponentGuessed', ({ playerId, newEndTime, countdownShortened }) => {
   if (playerId !== myId) {
     if (countdownShortened) {
       startCountdown(newEndTime);
-      showToast('⚡ Opponent locked in! You have 15 seconds left!', 5000);
+      showToast('⚡ Opponent locked in! 15s left!', 5000);
     } else {
-      showToast('Opponent has locked in their guess!', 3000);
+      showToast('Opponent locked in their guess!', 3000);
     }
   }
 });
 
 socket.on('roundResult', ({ round, actual, results, damage, multiplier, players, isGameOver, winnerId, history }) => {
   clearInterval(timerInterval);
+  closeMobileMap();
   updateHud(players);
   resultOverlay.classList.remove('hidden');
 
@@ -537,19 +565,19 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
 
   resultCardsEl.classList.toggle('solo-mode', isSolo);
   resP2El.classList.toggle('hidden', isSolo);
-  dmgEl.classList.toggle('hidden', isSolo);
+  dmgEl.classList.add('hidden');
   soloBreakdownEl.classList.add('hidden');
   soloBreakdownEl.innerHTML = '';
 
   const [p1, p2] = players;
   const r1 = results[p1.id];
 
-  // Ensure Result Map is initialized with OpenStreetMap
+  // Satellite + Labels results map
   if (!resultMap) {
     resultMap = L.map('result-map');
     L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      { maxZoom: 19, attribution: 'Tiles &copy; Esri' }
+      { maxZoom: 19, attribution: '&copy; Esri' }
     ).addTo(resultMap);
     L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
@@ -570,16 +598,15 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
       }
 
       document.getElementById('result-title').textContent = isNewPb
-        ? `🎉 NEW PERSONAL BEST! ${p1.totalScore.toLocaleString()} / 25,000`
+        ? `🎉 NEW BEST! ${p1.totalScore.toLocaleString()} / 25,000`
         : `Solo Complete — ${p1.totalScore.toLocaleString()} / 25,000`;
       document.getElementById('actual-location-label').textContent =
-        `${getSoloRank(p1.totalScore)}  •  Last Spot: ${actual.name}, ${actual.country}`;
+        `${getSoloRank(p1.totalScore)}  •  ${actual.name}, ${actual.country}`;
 
       document.getElementById('res-p1-name').textContent = `${p1.name} — Final Score`;
       document.getElementById('res-p1-dist').textContent = `Last round: ${formatDistance(r1.distanceKm)} (+${r1.score} pts)`;
       document.getElementById('res-p1-score').textContent = `${p1.totalScore.toLocaleString()} / 25,000 pts`;
 
-      // Plot all 5 rounds on the summary map + render breakdown
       if (history && history.length > 0) {
         soloBreakdownEl.classList.remove('hidden');
         history.forEach((item) => {
@@ -638,14 +665,13 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
       }
     }
   } else {
-    // 1v1 Modes (Duels / Classic)
     const r2 = results[p2.id];
 
     if (isGameOver) {
       if (winnerId === 'draw') {
         document.getElementById('result-title').textContent = '🤝 Match Drawn!';
       } else if (winnerId === myId) {
-        document.getElementById('result-title').textContent = '🏆 VICTORY! You Won the 1v1!';
+        document.getElementById('result-title').textContent = '🏆 VICTORY! You Won!';
       } else {
         document.getElementById('result-title').textContent = '💀 DEFEAT! Better Luck Next Time';
       }
@@ -664,14 +690,13 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
     document.getElementById('res-p2-score').textContent = `${r2.score} pts`;
 
     if (currentMode === 'duels') {
+      dmgEl.classList.remove('hidden');
       if (damage.amount > 0) {
         const victim = players.find((p) => p.id === damage.targetId);
         dmgEl.textContent = `💥 -${damage.amount} HP to ${victim.name} (${multiplier}x)`;
       } else {
-        dmgEl.textContent = '⚖️ Tie Round (0 DMG)';
+        dmgEl.textContent = '⚖️ Tie Round (0 Damage)';
       }
-    } else {
-      dmgEl.textContent = 'VS';
     }
 
     boundsPoints.push([actual.lat, actual.lng]);
@@ -714,12 +739,12 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
     btnNext.classList.add('hidden');
     btnRematch.classList.remove('hidden');
     btnRematch.disabled = false;
-    btnRematch.textContent = isSolo ? '🔄 Play Again (Space)' : '🔄 Rematch';
+    btnRematch.textContent = isSolo ? '🔄 Play Again' : '🔄 Rematch';
     btnLobby.classList.remove('hidden');
   } else {
     btnNext.classList.remove('hidden');
     btnNext.disabled = false;
-    btnNext.textContent = isSolo ? 'Next Round → (Space)' : 'Next Round →';
+    btnNext.textContent = 'Next Round →';
     btnRematch.classList.add('hidden');
     btnLobby.classList.add('hidden');
   }
@@ -727,7 +752,7 @@ socket.on('roundResult', ({ round, actual, results, damage, multiplier, players,
   setTimeout(() => {
     resultMap.invalidateSize();
     if (boundsPoints.length > 1) {
-      resultMap.fitBounds(boundsPoints, { padding: [45, 45], maxZoom: 12 });
+      resultMap.fitBounds(boundsPoints, { padding: [40, 40], maxZoom: 12 });
     } else if (boundsPoints.length === 1) {
       resultMap.setView(boundsPoints[0], 5);
     }
@@ -748,6 +773,7 @@ socket.on('rematchOffer', ({ playerId }) => {
 
 socket.on('opponentDisconnected', ({ playerName }) => {
   clearInterval(timerInterval);
+  closeMobileMap();
   resultOverlay.classList.add('hidden');
   showScreen(lobbyScreen);
   showLobbyError(`${playerName} disconnected from the match.`);

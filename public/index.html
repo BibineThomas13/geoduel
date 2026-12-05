@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GeoDuel — Solo & 1v1 GeoGuessr</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>GeoDuel — Solo &amp; 1v1 GeoGuessr</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.css" />
   <script src="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.js"></script>
@@ -29,8 +29,8 @@
         <div class="input-group">
           <label for="game-mode">1v1 Mode</label>
           <select id="game-mode">
-            <option value="duels">Duels (6000 HP + Multipliers)</option>
-            <option value="classic">Classic (5 Rounds Score)</option>
+            <option value="duels">Duels (6000 HP)</option>
+            <option value="classic">Classic (5 Rounds)</option>
           </select>
         </div>
         <div class="input-group">
@@ -48,13 +48,13 @@
       <div class="actions-grid">
         <button id="btn-play-solo" class="btn btn-solo">🧭 Play Solo (5 Rounds)</button>
         <button id="btn-quick-match" class="btn btn-primary">⚡ Quick Match 1v1</button>
-        <button id="btn-create-room" class="btn btn-secondary">🏠 Create Private 1v1 Room</button>
+        <button id="btn-create-room" class="btn btn-secondary">🏠 Create Private Room</button>
       </div>
 
       <div class="divider"><span>OR JOIN A FRIEND</span></div>
 
       <div class="join-row">
-        <input id="room-code-input" type="text" maxlength="6" placeholder="ROOM CODE" />
+        <input id="room-code-input" type="text" maxlength="6" placeholder="ROOM CODE" autocomplete="off" />
         <button id="btn-join-room" class="btn btn-accent">Join</button>
       </div>
 
@@ -114,17 +114,33 @@
     <div id="view-container">
       <div id="satellite-view"></div>
       <div id="mapillary-view" class="hidden"></div>
-      <div id="center-controls">
-        <button id="btn-recenter" title="Return to drop point (R)">🎯 Return to Start</button>
-        <button id="btn-leave-game" title="Leave Match">✕ Leave</button>
+
+      <!-- Bottom Floating Action Bar -->
+      <div id="bottom-controls">
+        <div class="left-controls">
+          <button id="btn-recenter" class="ctrl-btn" title="Return to drop point (R)">
+            <span>🎯</span><span class="btn-label">Start</span>
+          </button>
+          <button id="btn-leave-game" class="ctrl-btn danger" title="Leave Match">
+            <span>✕</span><span class="btn-label">Leave</span>
+          </button>
+        </div>
+
+        <!-- Mobile-Only Map Toggle Button -->
+        <button id="btn-mobile-map" class="btn btn-primary mobile-map-btn">
+          🗺️ Open Map
+        </button>
       </div>
     </div>
 
-    <!-- Expandable Guessing Mini-map -->
+    <!-- Guessing Map (Desktop: Corner Mini-map | Mobile: Slide-up Bottom Sheet) -->
     <div id="guess-panel" class="guess-panel">
       <div class="guess-panel-header">
-        <span>Place your pin</span>
-        <button id="btn-pin-panel" title="Toggle locked size">⤢</button>
+        <span class="panel-title">Tap map to place pin</span>
+        <div class="panel-actions">
+          <button id="btn-pin-panel" class="panel-icon-btn desktop-only" title="Lock expanded size">⤢</button>
+          <button id="btn-close-panel" class="panel-icon-btn mobile-only" title="Close map">✕</button>
+        </div>
       </div>
       <div id="guess-map"></div>
       <button id="btn-submit-guess" class="btn btn-primary guess-btn" disabled>
@@ -136,35 +152,40 @@
   <!-- ROUND RESULT / GAME OVER OVERLAY -->
   <div id="result-overlay" class="overlay hidden">
     <div class="result-modal">
-      <div class="result-header">
-        <h2 id="result-title">Round 1 Results</h2>
-        <p id="actual-location-label" class="actual-loc"></p>
-      </div>
-
-      <div id="result-map"></div>
-
-      <div class="result-cards" id="result-cards">
-        <div class="result-card blue-border" id="res-p1">
-          <div class="rc-name" id="res-p1-name">Player 1</div>
-          <div class="rc-dist" id="res-p1-dist">0 km</div>
-          <div class="rc-score" id="res-p1-score">0 pts</div>
+      <div class="result-body">
+        <div class="result-header">
+          <h2 id="result-title">Round 1 Results</h2>
+          <p id="actual-location-label" class="actual-loc"></p>
         </div>
-        <div class="damage-center" id="damage-summary">VS</div>
-        <div class="result-card red-border" id="res-p2">
-          <div class="rc-name" id="res-p2-name">Player 2</div>
-          <div class="rc-dist" id="res-p2-dist">0 km</div>
-          <div class="rc-score" id="res-p2-score">0 pts</div>
-        </div>
-      </div>
 
-      <!-- Solo Final 5-Round Breakdown -->
-      <div id="solo-breakdown" class="solo-breakdown hidden"></div>
+        <div id="result-map"></div>
+
+        <div id="damage-summary" class="damage-banner hidden"></div>
+
+        <div class="result-cards" id="result-cards">
+          <div class="result-card blue-border" id="res-p1">
+            <div class="rc-name" id="res-p1-name">Player 1</div>
+            <div class="rc-dist" id="res-p1-dist">0 km</div>
+            <div class="rc-score" id="res-p1-score">0 pts</div>
+          </div>
+          <div class="result-card red-border" id="res-p2">
+            <div class="rc-name" id="res-p2-name">Player 2</div>
+            <div class="rc-dist" id="res-p2-dist">0 km</div>
+            <div class="rc-score" id="res-p2-score">0 pts</div>
+          </div>
+        </div>
+
+        <!-- Solo Final 5-Round Breakdown -->
+        <div id="solo-breakdown" class="solo-breakdown hidden"></div>
+      </div>
 
       <div class="result-footer">
-        <button id="btn-next-round" class="btn btn-primary">Next Round →</button>
-        <button id="btn-rematch" class="btn btn-primary hidden">🔄 Rematch</button>
-        <button id="btn-back-lobby" class="btn btn-ghost hidden">Back to Lobby</button>
         <span id="ready-status" class="ready-status"></span>
+        <div class="footer-btns">
+          <button id="btn-next-round" class="btn btn-primary">Next Round →</button>
+          <button id="btn-rematch" class="btn btn-primary hidden">🔄 Rematch</button>
+          <button id="btn-back-lobby" class="btn btn-secondary hidden">Lobby</button>
+        </div>
       </div>
     </div>
   </div>
