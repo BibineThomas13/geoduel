@@ -19,10 +19,9 @@ let guessMarker = null;
 let resultMap = null;
 let resultLayerGroup = null;
 
-// Optional Google Street View
-let googleStreetViewReady = false;
-let streetViewPanorama = null;
-let streetViewService = null;
+// Mapillary 360° Street View
+let mapillaryToken = '';
+let mapillaryViewer = null;
 
 // --- DOM References ---
 const lobbyScreen = document.getElementById('lobby-screen');
@@ -49,38 +48,20 @@ const timerDisplay = document.getElementById('timer-display');
 // --- Initialization ---
 
 async function initConfig() {
-  // Check URL invite parameter (?room=XXXXXX)
   const params = new URLSearchParams(window.location.search);
   const invitedRoom = params.get('room');
-  if (invitedRoom) {
-    roomCodeInput.value = invitedRoom.toUpperCase();
-  }
+  if (invitedRoom) roomCodeInput.value = invitedRoom.toUpperCase();
 
-  // Load saved display name
   const savedName = localStorage.getItem('geoduel_name');
   if (savedName) playerNameInput.value = savedName;
 
-  // Check if server has a Google Street View API key configured
   try {
     const res = await fetch('/api/config');
     const cfg = await res.json();
-    if (cfg.googleMapsApiKey) {
-      loadGoogleMapsScript(cfg.googleMapsApiKey);
-    }
+    mapillaryToken = cfg.mapillaryToken || '';
   } catch (e) {
     console.warn('Could not fetch config', e);
   }
-}
-
-function loadGoogleMapsScript(apiKey) {
-  window.onGoogleMapsLoaded = () => {
-    googleStreetViewReady = true;
-    streetViewService = new google.maps.StreetViewService();
-  };
-  const script = document.createElement('script');
-  script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&callback=onGoogleMapsLoaded`;
-  script.async = true;
-  document.head.appendChild(script);
 }
 
 function showScreen(screen) {
@@ -164,64 +145,63 @@ function initGameMaps() {
   }
 }
 
-function loadLocationView(lat, lng) {
+function loadLocationView(location) {
   const satDiv = document.getElementById('satellite-view');
-  const svDiv = document.getElementById('streetview-canvas');
+  const mlyDiv = document.getElementById('mapillary-view');
 
-  const showSatellite = () => {
-    svDiv.classList.add('hidden');
-    satDiv.classList.remove('hidden');
+  if (location.imageId && mapillaryToken && window.mapillary) {
+    satDiv.classList.add('hidden');
+    mlyDiv.classList.remove('hidden');
 
-    const padLat = 0.0045;
-    const padLng = 0.0055;
-    const bounds = L.latLngBounds([lat - padLat, lng - padLng], [lat + padLat, lng + padLng]);
-
-    satMap.setMaxBounds(null);
-    satMap.setView([lat, lng], 18, { animate: false });
-    satMap.setMaxBounds(bounds);
-
-    if (satReticle) satMap.removeLayer(satReticle);
-    satReticle = L.marker([lat, lng], {
-      interactive: false,
-      icon: L.divIcon({
-        className: '',
-        html: '<div class="target-reticle"></div>',
-        iconSize: [24, 24],
-        iconAnchor: [12, 12]
-      })
-    }).addTo(satMap);
-
-    setTimeout(() => satMap.invalidateSize(), 120);
-  };
-
-  // Use Google Street View if API key is active and panorama exists nearby
-  if (googleStreetViewReady && streetViewService) {
-    streetViewService.getPanorama(
-      { location: { lat, lng }, radius: 500 },
-      (data, status) => {
-        if (status === 'OK' && data && data.location) {
-          satDiv.classList.add('hidden');
-          svDiv.classList.remove('hidden');
-
-          if (!streetViewPanorama) {
-            streetViewPanorama = new google.maps.StreetViewPanorama(svDiv, {
-              addressControl: false,
-              showRoadLabels: false,
-              fullscreenControl: false,
-              motionTracking: false,
-              linksControl: true
-            });
-          }
-          streetViewPanorama.setPano(data.location.pano);
-          streetViewPanorama.setPov({ heading: Math.random() * 360, pitch: 0 });
-        } else {
-          showSatellite();
+    if (!mapillaryViewer) {
+      mapillaryViewer = new mapillary.Viewer({
+        accessToken: mapillaryToken,
+        container: 'mapillary-view',
+        component: {
+          cover: false,
+          bearing: true,   // Compass overlay
+          direction: true, // Street movement arrows
+          sequence: true,
+          zoom: true,
+          attribution: true
         }
-      }
-    );
-  } else {
-    showSatellite();
+      });
+    }
+
+    mapillaryViewer.resize();
+    mapillaryViewer.moveTo(location.imageId).catch((err) => {
+      console.error('Mapillary moveTo failed:', err);
+    });
+    return;
   }
+
+  // Fallback to Satellite Explore mode if no Mapillary coverage at this spot
+  mlyDiv.classList.add('hidden');
+  satDiv.classList.remove('hidden');
+
+  const { lat, lng } = location;
+  if (typeof lat !== 'number' || typeof lng !== 'number') return;
+
+  const padLat = 0.0045;
+  const padLng = 0.0055;
+  const bounds = L.latLngBounds([lat - padLat, lng - padLng], [lat + padLat, lng + padLng]);
+
+  satMap.setMaxBounds(null);
+  satMap.setView([lat, lng], 18, { animate: false });
+  satMap.setMaxBounds(bounds);
+
+  if (satReticle) satMap.removeLayer(satReticle);
+  satReticle = L.marker([lat, lng], {
+    interactive: false,
+    icon: L.divIcon({
+      className: '',
+      html: '<div class="target-reticle"></div>',
+      iconSize: [24, 24],
+      iconAnchor: [12, 12]
+    })
+  }).addTo(satMap);
+
+  setTimeout(() => satMap.invalidateSize(), 120);
 }
 
 function updateHud(players) {
@@ -327,7 +307,7 @@ document.getElementById('btn-pin-panel').addEventListener('click', () => {
 
 document.getElementById('btn-recenter').addEventListener('click', () => {
   if (currentTarget) {
-    loadLocationView(currentTarget.lat, currentTarget.lng);
+    loadLocationView(currentTarget);
   }
 });
 
@@ -369,7 +349,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     lockInGuess();
   } else if (e.key.toLowerCase() === 'r' && currentTarget) {
-    loadLocationView(currentTarget.lat, currentTarget.lng);
+    loadLocationView(currentTarget);
   }
 });
 
@@ -438,7 +418,7 @@ socket.on('roundStart', ({ round, maxRounds, mode, multiplier, location, roundEn
   }
 
   updateHud(players);
-  loadLocationView(location.lat, location.lng);
+  loadLocationView(location);
   startCountdown(endMs);
 });
 

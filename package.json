@@ -4,7 +4,7 @@
   "description": "Real-time 1v1 GeoGuessr-like multiplayer game",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node --env-file-if-exists=.env server.js"
   },
   "dependencies": {
     "express": "^4.19.2",

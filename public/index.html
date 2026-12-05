@@ -9,6 +9,8 @@
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
   />
   <link rel="stylesheet" href="style.css" />
+  <link href="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.css" rel="stylesheet" />
+  <script src="https://unpkg.com/mapillary-js@4.1.2/dist/mapillary.js"></script>
 </head>
 <body>
   <!-- LOBBY SCREEN -->
@@ -110,13 +112,13 @@
 
     <!-- Viewport (Satellite or Google Street View) -->
     <div id="view-container">
-      <div id="satellite-view"></div>
-      <div id="streetview-canvas" class="hidden"></div>
-      <div id="center-controls">
-        <button id="btn-recenter" title="Return to drop point (R)">🎯 Return to Start</button>
-        <button id="btn-leave-game" title="Leave Match">✕ Leave</button>
-      </div>
-    </div>
+  <div id="satellite-view"></div>
+  <div id="mapillary-view" class="hidden"></div>
+  <div id="center-controls">
+    <button id="btn-recenter" title="Return to drop point (R)">🎯 Return to Start</button>
+    <button id="btn-leave-game" title="Leave Match">✕ Leave</button>
+  </div>
+</div>
 
     <!-- Expandable Guessing Mini-map -->
     <div id="guess-panel" class="guess-panel">

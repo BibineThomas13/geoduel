@@ -9,13 +9,14 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 const PORT = process.env.PORT || 3000;
-const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY || '';
+// Pass via terminal/hosting env var (or paste inside quotes ONLY for local testing, never push secrets!)
+const MAPILLARY_TOKEN = process.env.MAPILLARY_TOKEN || '';
 
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/config', (req, res) => {
   res.json({
-    googleMapsApiKey: GOOGLE_MAPS_API_KEY
+    mapillaryToken: MAPILLARY_TOKEN
   });
 });
 
@@ -64,7 +65,6 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 function calculateScore(distanceKm) {
   if (distanceKm === null || distanceKm === undefined) return 0;
   if (distanceKm < 0.05) return 5000;
-  // Standard world-map exponential decay curve
   return Math.max(0, Math.round(5000 * Math.exp(-distanceKm / 2000)));
 }
 
@@ -74,6 +74,37 @@ function getDuelsMultiplier(round) {
   if (round === 5) return 2;
   if (round === 6) return 2.5;
   return 3 + (round - 7) * 0.5;
+}
+
+// Finds a 360° Mapillary panorama near (lat, lng) within a small bbox (< 0.01 sq deg)
+async function findMapillaryPano(lat, lng) {
+  if (!MAPILLARY_TOKEN) return null;
+
+  const delta = 0.004;
+  const bbox = `${lng - delta},${lat - delta},${lng + delta},${lat + delta}`;
+
+  const query = async (panoOnly) => {
+    const url =
+      `https://graph.mapillary.com/images?access_token=${encodeURIComponent(MAPILLARY_TOKEN)}` +
+      `&fields=id,geometry,is_pano&bbox=${bbox}&limit=10` +
+      (panoOnly ? '&is_pano=true' : '');
+
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json.data || json.data.length === 0) return null;
+
+    const img = json.data[Math.floor(Math.random() * json.data.length)];
+    const [imgLng, imgLat] = img.geometry.coordinates;
+    return { imageId: img.id, lat: imgLat, lng: imgLng };
+  };
+
+  try {
+    return (await query(true)) || (await query(false));
+  } catch (err) {
+    console.error('Mapillary lookup failed:', err.message);
+    return null;
+  }
 }
 
 function sanitizePlayers(room) {
@@ -92,7 +123,7 @@ function createRoomObject(code, mode, roundTime) {
     mode: mode === 'classic' ? 'classic' : 'duels',
     roundTime: Math.min(Math.max(Number(roundTime) || 60, 20), 180),
     maxRounds: mode === 'classic' ? 5 : 99,
-    state: 'waiting', // waiting | playing | round_end | game_over
+    state: 'waiting',
     round: 0,
     deck: shuffleArray(locations),
     currentLocation: null,
@@ -113,7 +144,7 @@ function clearRoomTimer(room) {
   }
 }
 
-function startRound(room) {
+async function startRound(room) {
   clearRoomTimer(room);
   room.round += 1;
   room.state = 'playing';
@@ -124,7 +155,18 @@ function startRound(room) {
   if (room.deck.length === 0) {
     room.deck = shuffleArray(locations);
   }
-  room.currentLocation = room.deck.pop();
+  const baseLoc = { ...room.deck.pop() };
+
+  const pano = await findMapillaryPano(baseLoc.lat, baseLoc.lng);
+  if (pano) {
+    baseLoc.lat = pano.lat;
+    baseLoc.lng = pano.lng;
+    baseLoc.imageId = pano.imageId;
+  } else {
+    baseLoc.imageId = null;
+  }
+
+  room.currentLocation = baseLoc;
 
   const durationMs = room.roundTime * 1000;
   room.roundEndTime = Date.now() + durationMs;
@@ -134,10 +176,9 @@ function startRound(room) {
     maxRounds: room.maxRounds,
     mode: room.mode,
     multiplier: room.mode === 'duels' ? getDuelsMultiplier(room.round) : 1,
-    location: {
-      lat: room.currentLocation.lat,
-      lng: room.currentLocation.lng
-    },
+    location: pano
+      ? { imageId: pano.imageId }
+      : { lat: baseLoc.lat, lng: baseLoc.lng, imageId: null },
     roundEndTime: room.roundEndTime,
     players: sanitizePlayers(room)
   });
@@ -155,7 +196,6 @@ function finishRound(room) {
   const actual = room.currentLocation;
   const multiplier = room.mode === 'duels' ? getDuelsMultiplier(room.round) : 1;
 
-  // Auto-submit any pending pins for players who didn't click "Lock Guess"
   for (const player of room.players) {
     if (!room.guesses[player.id] && room.pendingPins[player.id]) {
       room.guesses[player.id] = room.pendingPins[player.id];
@@ -182,7 +222,6 @@ function finishRound(room) {
     };
   }
 
-  // Apply Duels damage
   const [p1, p2] = room.players;
   let damage = { targetId: null, amount: 0 };
 
@@ -200,22 +239,23 @@ function finishRound(room) {
     }
   }
 
-  // Check Win Condition
   let isGameOver = false;
   let winnerId = null;
 
-  if (room.mode === 'duels') {
-    if (p1.hp <= 0 || p2.hp <= 0) {
+  if (p1 && p2) {
+    if (room.mode === 'duels') {
+      if (p1.hp <= 0 || p2.hp <= 0) {
+        isGameOver = true;
+        if (p1.hp > p2.hp) winnerId = p1.id;
+        else if (p2.hp > p1.hp) winnerId = p2.id;
+        else winnerId = 'draw';
+      }
+    } else if (room.round >= room.maxRounds) {
       isGameOver = true;
-      if (p1.hp > p2.hp) winnerId = p1.id;
-      else if (p2.hp > p1.hp) winnerId = p2.id;
+      if (p1.totalScore > p2.totalScore) winnerId = p1.id;
+      else if (p2.totalScore > p1.totalScore) winnerId = p2.id;
       else winnerId = 'draw';
     }
-  } else if (room.round >= room.maxRounds) {
-    isGameOver = true;
-    if (p1.totalScore > p2.totalScore) winnerId = p1.id;
-    else if (p2.totalScore > p1.totalScore) winnerId = p2.id;
-    else winnerId = 'draw';
   }
 
   if (isGameOver) {
@@ -413,7 +453,6 @@ io.on('connection', (socket) => {
     if (allGuessed) {
       finishRound(room);
     } else {
-      // Trigger authentic 15-second rush timer for the opponent
       const remainingMs = room.roundEndTime - Date.now();
       const rushMs = 15000;
       let countdownShortened = false;
@@ -478,9 +517,9 @@ io.on('connection', (socket) => {
 
 server.listen(PORT, () => {
   console.log(`GeoDuel 1v1 running at http://localhost:${PORT}`);
-  if (GOOGLE_MAPS_API_KEY) {
-    console.log('Google Street View API key detected -> Street View mode enabled!');
+  if (MAPILLARY_TOKEN) {
+    console.log('Mapillary token detected -> 360° Street View mode enabled!');
   } else {
-    console.log('No GOOGLE_MAPS_API_KEY set -> Running in Zero-Config Satellite Explore mode.');
+    console.log('No MAPILLARY_TOKEN set -> Running in Zero-Config Satellite Explore mode.');
   }
 });
