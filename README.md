@@ -111,7 +111,3 @@ Because GeoDuel uses WebSockets (`Socket.IO`), deploy it to a platform with pers
 4. Share your live URL with friends and start dueling!
 
 ---
-
-## License
-
-This project is open source and available under the [MIT License](LICENSE).
